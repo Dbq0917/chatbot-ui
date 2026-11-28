@@ -49,7 +49,6 @@ export const Message: FC<MessageProps> = ({
     assistants,
     profile,
     isGenerating,
-    setIsGenerating,
     firstTokenReceived,
     availableLocalModels,
     availableOpenRouterModels,
@@ -104,7 +103,6 @@ export const Message: FC<MessageProps> = ({
   }
 
   const handleRegenerate = async () => {
-    setIsGenerating(true)
     await handleSendMessage(
       editedMessage || chatMessages[chatMessages.length - 2].message.content,
       chatMessages,
@@ -306,6 +304,12 @@ export const Message: FC<MessageProps> = ({
             />
           ) : (
             <MessageMarkdown content={message.content} />
+          )}
+
+          {message.is_interrupted && (
+            <div className="text-muted-foreground mt-2 text-sm italic">
+              Response interrupted
+            </div>
           )}
         </div>
 

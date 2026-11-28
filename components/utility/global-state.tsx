@@ -8,6 +8,10 @@ import { getWorkspaceImageFromStorage } from "@/db/storage/workspace-images"
 import { getWorkspacesByUserId } from "@/db/workspaces"
 import { convertBlobToBase64 } from "@/lib/blob-to-b64"
 import {
+  BackgroundGenerationBehavior,
+  generationRegistry
+} from "@/lib/generation-registry"
+import {
   fetchHostedModels,
   fetchOllamaModels,
   fetchOpenRouterModels
@@ -26,7 +30,7 @@ import {
 import { AssistantImage } from "@/types/images/assistant-image"
 import { VALID_ENV_KEYS } from "@/types/valid-keys"
 import { useRouter } from "next/navigation"
-import { FC, useEffect, useState } from "react"
+import { FC, useEffect, useMemo, useRef, useState } from "react"
 
 interface GlobalStateProps {
   children: React.ReactNode
@@ -89,10 +93,13 @@ export const GlobalState: FC<GlobalStateProps> = ({ children }) => {
   const [chatFileItems, setChatFileItems] = useState<Tables<"file_items">[]>([])
 
   // ACTIVE CHAT STORE
-  const [isGenerating, setIsGenerating] = useState<boolean>(false)
-  const [firstTokenReceived, setFirstTokenReceived] = useState<boolean>(false)
-  const [abortController, setAbortController] =
-    useState<AbortController | null>(null)
+  // Generations are tracked per chat in the generation registry; the values
+  // exposed here are derived for the chat that is currently being viewed.
+  const [generationVersion, setGenerationVersion] = useState(0)
+  const [backgroundGeneration, setBackgroundGeneration] =
+    useState<BackgroundGenerationBehavior>("continue")
+
+  const previousViewingChatId = useRef<string | null | undefined>(undefined)
 
   // CHAT INPUT COMMAND STORE
   const [isPromptPickerOpen, setIsPromptPickerOpen] = useState(false)
@@ -122,6 +129,64 @@ export const GlobalState: FC<GlobalStateProps> = ({ children }) => {
   // TOOL STORE
   const [selectedTools, setSelectedTools] = useState<Tables<"tools">[]>([])
   const [toolInUse, setToolInUse] = useState<string>("none")
+
+  // Re-render whenever a generation starts, updates or finishes
+  useEffect(() => {
+    return generationRegistry.subscribe(() =>
+      setGenerationVersion(version => version + 1)
+    )
+  }, [])
+
+  // Persist the background generation behavior locally
+  useEffect(() => {
+    const stored = localStorage.getItem("backgroundGeneration")
+    if (stored === "continue" || stored === "cancel") {
+      setBackgroundGeneration(stored)
+    }
+  }, [])
+
+  useEffect(() => {
+    localStorage.setItem("backgroundGeneration", backgroundGeneration)
+  }, [backgroundGeneration])
+
+  // Track which chat is being viewed and apply the configured behavior
+  // (keep running in background vs. cancel) to generations left behind
+  useEffect(() => {
+    const currentChatId = selectedChat?.id ?? null
+
+    generationRegistry.setViewingChatId(currentChatId)
+
+    const switchedAway =
+      previousViewingChatId.current !== undefined &&
+      previousViewingChatId.current !== currentChatId
+
+    if (switchedAway && backgroundGeneration === "cancel") {
+      generationRegistry.abortOthers(currentChatId)
+    }
+
+    previousViewingChatId.current = currentChatId
+  }, [selectedChat, backgroundGeneration])
+
+  const currentGeneration = useMemo(
+    () => generationRegistry.forChat(selectedChat?.id ?? null),
+    // generationVersion re-runs this memo on every registry change
+    [selectedChat, generationVersion]
+  )
+
+  const isGenerating = currentGeneration !== undefined
+  const firstTokenReceived = currentGeneration?.firstTokenReceived ?? false
+
+  const activeGenerationChatIds = useMemo(
+    () => [
+      ...new Set(
+        generationRegistry
+          .list()
+          .map(handle => handle.chatId)
+          .filter((chatId): chatId is string => chatId !== null)
+      )
+    ],
+    [generationVersion]
+  )
 
   useEffect(() => {
     ;(async () => {
@@ -268,11 +333,10 @@ export const GlobalState: FC<GlobalStateProps> = ({ children }) => {
 
         // ACTIVE CHAT STORE
         isGenerating,
-        setIsGenerating,
         firstTokenReceived,
-        setFirstTokenReceived,
-        abortController,
-        setAbortController,
+        activeGenerationChatIds,
+        backgroundGeneration,
+        setBackgroundGeneration,
 
         // CHAT INPUT COMMAND STORE
         isPromptPickerOpen,

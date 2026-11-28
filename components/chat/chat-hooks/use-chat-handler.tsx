@@ -6,10 +6,12 @@ import { updateChat } from "@/db/chats"
 import { getCollectionFilesByCollectionId } from "@/db/collection-files"
 import { deleteMessagesIncludingAndAfter } from "@/db/messages"
 import { buildFinalMessages } from "@/lib/build-prompt"
+import { GenerationHandle, generationRegistry } from "@/lib/generation-registry"
 import { Tables } from "@/supabase/types"
 import { ChatMessage, ChatPayload, LLMID, ModelProvider } from "@/types"
 import { useRouter } from "next/navigation"
 import { useContext, useEffect, useRef } from "react"
+import { v4 as uuidv4 } from "uuid"
 import { LLM_LIST } from "../../../lib/models/llm/llm-list"
 import {
   createTempMessages,
@@ -31,9 +33,7 @@ export const useChatHandler = () => {
     setUserInput,
     setNewMessageImages,
     profile,
-    setIsGenerating,
     setChatMessages,
-    setFirstTokenReceived,
     selectedChat,
     selectedWorkspace,
     setSelectedChat,
@@ -41,8 +41,7 @@ export const useChatHandler = () => {
     setSelectedTools,
     availableLocalModels,
     availableOpenRouterModels,
-    abortController,
-    setAbortController,
+    backgroundGeneration,
     chatSettings,
     newMessageImages,
     selectedAssistant,
@@ -80,13 +79,16 @@ export const useChatHandler = () => {
   const handleNewChat = async () => {
     if (!selectedWorkspace) return
 
+    // Starting a new chat abandons the current draft; apply the configured
+    // behavior to a generation still running on the draft screen
+    if (backgroundGeneration === "cancel") {
+      generationRegistry.abortForChat(null)
+    }
+
     setUserInput("")
     setChatMessages([])
     setSelectedChat(null)
     setChatFileItems([])
-
-    setIsGenerating(false)
-    setFirstTokenReceived(false)
 
     setChatFiles([])
     setChatImages([])
@@ -183,9 +185,8 @@ export const useChatHandler = () => {
   }
 
   const handleStopMessage = () => {
-    if (abortController) {
-      abortController.abort()
-    }
+    // Only stop the generation that belongs to the chat being viewed
+    generationRegistry.abortForChat(selectedChat?.id ?? null)
   }
 
   const handleSendMessage = async (
@@ -194,16 +195,58 @@ export const useChatHandler = () => {
     isRegeneration: boolean
   ) => {
     const startingInput = messageContent
+    const handle: GenerationHandle = {
+      id: uuidv4(),
+      chatId: selectedChat?.id ?? null,
+      controller: new AbortController(),
+      tempUserMessage: null,
+      tempAssistantMessage: null,
+      isRegeneration,
+      fullText: "",
+      firstTokenReceived: false,
+      streamDone: false,
+      interrupted: false
+    }
+
+    // State setters guarded so a backgrounded generation never writes
+    // into the message list of the chat currently being viewed
+    const setChatMessagesIfViewing: typeof setChatMessages = value => {
+      if (generationRegistry.isViewing(handle.chatId)) {
+        setChatMessages(value)
+      }
+    }
+
+    const setSelectedChatIfViewing: typeof setSelectedChat = value => {
+      if (generationRegistry.isViewing(handle.chatId)) {
+        setSelectedChat(value)
+      }
+    }
+
+    const setChatFilesIfViewing: typeof setChatFiles = value => {
+      if (generationRegistry.isViewing(handle.chatId)) {
+        setChatFiles(value)
+      }
+    }
+
+    const setChatFileItemsIfViewing: typeof setChatFileItems = value => {
+      if (generationRegistry.isViewing(handle.chatId)) {
+        setChatFileItems(value)
+      }
+    }
+
+    const setChatImagesIfViewing: typeof setChatImages = value => {
+      if (generationRegistry.isViewing(handle.chatId)) {
+        setChatImages(value)
+      }
+    }
 
     try {
       setUserInput("")
-      setIsGenerating(true)
       setIsPromptPickerOpen(false)
       setIsFilePickerOpen(false)
       setNewMessageImages([])
 
-      const newAbortController = new AbortController()
-      setAbortController(newAbortController)
+      generationRegistry.add(handle)
 
       const modelData = [
         ...models.map(model => ({
@@ -270,6 +313,11 @@ export const useChatHandler = () => {
         chatFileItems: chatFileItems
       }
 
+      handle.tempUserMessage = isRegeneration ? null : tempUserChatMessage
+      handle.tempAssistantMessage = isRegeneration
+        ? payload.chatMessages[payload.chatMessages.length - 1]
+        : tempAssistantChatMessage
+
       let generatedText = ""
 
       if (selectedTools.length > 0) {
@@ -301,9 +349,8 @@ export const useChatHandler = () => {
             ? payload.chatMessages[payload.chatMessages.length - 1]
             : tempAssistantChatMessage,
           true,
-          newAbortController,
-          setFirstTokenReceived,
-          setChatMessages,
+          handle,
+          setChatMessagesIfViewing,
           setToolInUse
         )
       } else {
@@ -314,10 +361,8 @@ export const useChatHandler = () => {
             chatSettings!,
             tempAssistantChatMessage,
             isRegeneration,
-            newAbortController,
-            setIsGenerating,
-            setFirstTokenReceived,
-            setChatMessages,
+            handle,
+            setChatMessagesIfViewing,
             setToolInUse
           )
         } else {
@@ -327,16 +372,17 @@ export const useChatHandler = () => {
             modelData!,
             tempAssistantChatMessage,
             isRegeneration,
-            newAbortController,
+            handle,
             newMessageImages,
             chatImages,
-            setIsGenerating,
-            setFirstTokenReceived,
-            setChatMessages,
+            setChatMessagesIfViewing,
             setToolInUse
           )
         }
       }
+
+      handle.streamDone = true
+      handle.interrupted = handle.controller.signal.aborted
 
       if (!currentChat) {
         currentChat = await handleCreateChat(
@@ -346,10 +392,15 @@ export const useChatHandler = () => {
           messageContent,
           selectedAssistant!,
           newMessageFiles,
-          setSelectedChat,
+          setSelectedChatIfViewing,
           setChats,
-          setChatFiles
+          setChatFilesIfViewing
         )
+
+        // The draft now exists as a real chat; re-anchor the generation
+        // so follow-up updates and the stop button keep matching it
+        handle.chatId = currentChat.id
+        generationRegistry.update()
       } else {
         const updatedChat = await updateChat(currentChat.id, {
           updated_at: new Date().toISOString()
@@ -371,21 +422,21 @@ export const useChatHandler = () => {
         modelData!,
         messageContent,
         generatedText,
+        handle.interrupted,
         newMessageImages,
         isRegeneration,
         retrievedFileItems,
-        setChatMessages,
-        setChatFileItems,
-        setChatImages,
+        setChatMessagesIfViewing,
+        setChatFileItemsIfViewing,
+        setChatImagesIfViewing,
         selectedAssistant
       )
-
-      setIsGenerating(false)
-      setFirstTokenReceived(false)
     } catch (error) {
-      setIsGenerating(false)
-      setFirstTokenReceived(false)
-      setUserInput(startingInput)
+      if (generationRegistry.isViewing(handle.chatId)) {
+        setUserInput(startingInput)
+      }
+    } finally {
+      generationRegistry.remove(handle.id)
     }
   }
 

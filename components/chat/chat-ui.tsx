@@ -8,6 +8,7 @@ import { getMessageFileItemsByMessageId } from "@/db/message-file-items"
 import { getMessagesByChatId } from "@/db/messages"
 import { getMessageImageFromStorage } from "@/db/storage/message-images"
 import { convertBlobToBase64 } from "@/lib/blob-to-b64"
+import { generationRegistry } from "@/lib/generation-registry"
 import useHotkey from "@/lib/hooks/use-hotkey"
 import { LLMID, MessageImage } from "@/types"
 import { useParams } from "next/navigation"
@@ -146,6 +147,45 @@ export const ChatUI: FC<ChatUIProps> = ({}) => {
           )
       }
     })
+
+    // A generation for this chat may still be running in the background.
+    // Its messages are not persisted yet, so re-attach the in-flight
+    // messages to keep the view in sync with the stream.
+    const activeGeneration = generationRegistry.forChat(params.chatid as string)
+
+    if (activeGeneration) {
+      if (activeGeneration.isRegeneration) {
+        const regeneratingIndex = fetchedChatMessages.findIndex(
+          chatMessage =>
+            chatMessage.message.id ===
+            activeGeneration.tempAssistantMessage?.message.id
+        )
+
+        if (regeneratingIndex !== -1) {
+          fetchedChatMessages[regeneratingIndex] = {
+            ...fetchedChatMessages[regeneratingIndex],
+            message: {
+              ...fetchedChatMessages[regeneratingIndex].message,
+              content: activeGeneration.fullText
+            }
+          }
+        }
+      } else {
+        if (activeGeneration.tempUserMessage) {
+          fetchedChatMessages.push(activeGeneration.tempUserMessage)
+        }
+
+        if (activeGeneration.tempAssistantMessage) {
+          fetchedChatMessages.push({
+            ...activeGeneration.tempAssistantMessage,
+            message: {
+              ...activeGeneration.tempAssistantMessage.message,
+              content: activeGeneration.fullText
+            }
+          })
+        }
+      }
+    }
 
     setChatMessages(fetchedChatMessages)
   }

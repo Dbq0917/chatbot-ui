@@ -824,6 +824,7 @@ export type Database = {
           created_at: string
           id: string
           image_paths: string[]
+          is_interrupted: boolean
           model: string
           role: string
           sequence_number: number
@@ -837,6 +838,7 @@ export type Database = {
           created_at?: string
           id?: string
           image_paths: string[]
+          is_interrupted?: boolean
           model: string
           role: string
           sequence_number: number
@@ -850,6 +852,7 @@ export type Database = {
           created_at?: string
           id?: string
           image_paths?: string[]
+          is_interrupted?: boolean
           model?: string
           role?: string
           sequence_number?: number

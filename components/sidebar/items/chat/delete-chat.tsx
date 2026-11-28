@@ -11,6 +11,7 @@ import {
 } from "@/components/ui/dialog"
 import { ChatbotUIContext } from "@/context/context"
 import { deleteChat } from "@/db/chats"
+import { generationRegistry } from "@/lib/generation-registry"
 import useHotkey from "@/lib/hooks/use-hotkey"
 import { Tables } from "@/supabase/types"
 import { IconTrash } from "@tabler/icons-react"
@@ -31,6 +32,9 @@ export const DeleteChat: FC<DeleteChatProps> = ({ chat }) => {
   const [showChatDialog, setShowChatDialog] = useState(false)
 
   const handleDeleteChat = async () => {
+    // Stop any generation still running for this chat
+    generationRegistry.abortForChat(chat.id)
+
     await deleteChat(chat.id)
 
     setChats(prevState => prevState.filter(c => c.id !== chat.id))

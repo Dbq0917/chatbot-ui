@@ -33,7 +33,8 @@ export const ChatSettingsForm: FC<ChatSettingsFormProps> = ({
   useAdvancedDropdown = true,
   showTooltip = true
 }) => {
-  const { profile, models } = useContext(ChatbotUIContext)
+  const { profile, models, backgroundGeneration, setBackgroundGeneration } =
+    useContext(ChatbotUIContext)
 
   if (!profile) return null
 
@@ -63,6 +64,29 @@ export const ChatSettingsForm: FC<ChatSettingsFormProps> = ({
           minRows={3}
           maxRows={6}
         />
+      </div>
+
+      <div className="space-y-1">
+        <Label>When switching chats</Label>
+
+        <Select
+          value={backgroundGeneration}
+          onValueChange={(value: "continue" | "cancel") =>
+            setBackgroundGeneration(value)
+          }
+        >
+          <SelectTrigger>
+            <SelectValue />
+          </SelectTrigger>
+
+          <SelectContent>
+            <SelectItem value="continue">
+              Keep generating in background
+            </SelectItem>
+
+            <SelectItem value="cancel">Stop generating</SelectItem>
+          </SelectContent>
+        </Select>
       </div>
 
       {useAdvancedDropdown ? (

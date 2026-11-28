@@ -10,6 +10,7 @@ import {
   adaptMessagesForGoogleGemini
 } from "@/lib/build-prompt"
 import { consumeReadableStream } from "@/lib/consume-stream"
+import { GenerationHandle, generationRegistry } from "@/lib/generation-registry"
 import { Tables, TablesInsert } from "@/supabase/types"
 import {
   ChatFile,
@@ -96,6 +97,7 @@ export const createTempMessages = (
       created_at: "",
       id: uuidv4(),
       image_paths: b64Images,
+      is_interrupted: false,
       model: chatSettings.model,
       role: "user",
       sequence_number: chatMessages.length,
@@ -113,6 +115,7 @@ export const createTempMessages = (
       created_at: "",
       id: uuidv4(),
       image_paths: [],
+      is_interrupted: false,
       model: chatSettings.model,
       role: "assistant",
       sequence_number: chatMessages.length + 1,
@@ -150,9 +153,7 @@ export const handleLocalChat = async (
   chatSettings: ChatSettings,
   tempAssistantMessage: ChatMessage,
   isRegeneration: boolean,
-  newAbortController: AbortController,
-  setIsGenerating: React.Dispatch<React.SetStateAction<boolean>>,
-  setFirstTokenReceived: React.Dispatch<React.SetStateAction<boolean>>,
+  handle: GenerationHandle,
   setChatMessages: React.Dispatch<React.SetStateAction<ChatMessage[]>>,
   setToolInUse: React.Dispatch<React.SetStateAction<string>>
 ) => {
@@ -169,8 +170,7 @@ export const handleLocalChat = async (
       }
     },
     false,
-    newAbortController,
-    setIsGenerating,
+    handle,
     setChatMessages
   )
 
@@ -180,8 +180,7 @@ export const handleLocalChat = async (
       ? payload.chatMessages[payload.chatMessages.length - 1]
       : tempAssistantMessage,
     false,
-    newAbortController,
-    setFirstTokenReceived,
+    handle,
     setChatMessages,
     setToolInUse
   )
@@ -193,11 +192,9 @@ export const handleHostedChat = async (
   modelData: LLM,
   tempAssistantChatMessage: ChatMessage,
   isRegeneration: boolean,
-  newAbortController: AbortController,
+  handle: GenerationHandle,
   newMessageImages: MessageImage[],
   chatImages: MessageImage[],
-  setIsGenerating: React.Dispatch<React.SetStateAction<boolean>>,
-  setFirstTokenReceived: React.Dispatch<React.SetStateAction<boolean>>,
   setChatMessages: React.Dispatch<React.SetStateAction<ChatMessage[]>>,
   setToolInUse: React.Dispatch<React.SetStateAction<string>>
 ) => {
@@ -208,9 +205,12 @@ export const handleHostedChat = async (
 
   let draftMessages = await buildFinalMessages(payload, profile, chatImages)
 
-  let formattedMessages : any[] = []
+  let formattedMessages: any[] = []
   if (provider === "google") {
-    formattedMessages = await adaptMessagesForGoogleGemini(payload, draftMessages)
+    formattedMessages = await adaptMessagesForGoogleGemini(
+      payload,
+      draftMessages
+    )
   } else {
     formattedMessages = draftMessages
   }
@@ -228,8 +228,7 @@ export const handleHostedChat = async (
     apiEndpoint,
     requestBody,
     true,
-    newAbortController,
-    setIsGenerating,
+    handle,
     setChatMessages
   )
 
@@ -239,8 +238,7 @@ export const handleHostedChat = async (
       ? payload.chatMessages[payload.chatMessages.length - 1]
       : tempAssistantChatMessage,
     true,
-    newAbortController,
-    setFirstTokenReceived,
+    handle,
     setChatMessages,
     setToolInUse
   )
@@ -250,14 +248,13 @@ export const fetchChatResponse = async (
   url: string,
   body: object,
   isHosted: boolean,
-  controller: AbortController,
-  setIsGenerating: React.Dispatch<React.SetStateAction<boolean>>,
+  handle: GenerationHandle,
   setChatMessages: React.Dispatch<React.SetStateAction<ChatMessage[]>>
 ) => {
   const response = await fetch(url, {
     method: "POST",
     body: JSON.stringify(body),
-    signal: controller.signal
+    signal: handle.controller.signal
   })
 
   if (!response.ok) {
@@ -271,7 +268,6 @@ export const fetchChatResponse = async (
 
     toast.error(errorData.message)
 
-    setIsGenerating(false)
     setChatMessages(prevMessages => prevMessages.slice(0, -2))
   }
 
@@ -282,8 +278,7 @@ export const processResponse = async (
   response: Response,
   lastChatMessage: ChatMessage,
   isHosted: boolean,
-  controller: AbortController,
-  setFirstTokenReceived: React.Dispatch<React.SetStateAction<boolean>>,
+  handle: GenerationHandle,
   setChatMessages: React.Dispatch<React.SetStateAction<ChatMessage[]>>,
   setToolInUse: React.Dispatch<React.SetStateAction<string>>
 ) => {
@@ -294,7 +289,11 @@ export const processResponse = async (
     await consumeReadableStream(
       response.body,
       chunk => {
-        setFirstTokenReceived(true)
+        if (!handle.firstTokenReceived) {
+          handle.firstTokenReceived = true
+          generationRegistry.update()
+        }
+
         setToolInUse("none")
 
         try {
@@ -316,6 +315,8 @@ export const processResponse = async (
           console.error("Error parsing JSON:", error)
         }
 
+        handle.fullText = fullText
+
         setChatMessages(prev =>
           prev.map(chatMessage => {
             if (chatMessage.message.id === lastChatMessage.message.id) {
@@ -334,7 +335,7 @@ export const processResponse = async (
           })
         )
       },
-      controller.signal
+      handle.controller.signal
     )
 
     return fullText
@@ -391,6 +392,7 @@ export const handleCreateMessages = async (
   modelData: LLM,
   messageContent: string,
   generatedText: string,
+  interrupted: boolean,
   newMessageImages: MessageImage[],
   isRegeneration: boolean,
   retrievedFileItems: Tables<"file_items">[],
@@ -420,7 +422,8 @@ export const handleCreateMessages = async (
     model: modelData.modelId,
     role: "assistant",
     sequence_number: chatMessages.length + 1,
-    image_paths: []
+    image_paths: [],
+    is_interrupted: interrupted
   }
 
   let finalChatMessages: ChatMessage[] = []
@@ -430,7 +433,8 @@ export const handleCreateMessages = async (
 
     const updatedMessage = await updateMessage(lastStartingMessage.id, {
       ...lastStartingMessage,
-      content: generatedText
+      content: generatedText,
+      is_interrupted: interrupted
     })
 
     chatMessages[chatMessages.length - 1].message = updatedMessage

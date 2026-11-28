@@ -48,8 +48,6 @@ export default function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
     setSelectedChat,
     setChatMessages,
     setUserInput,
-    setIsGenerating,
-    setFirstTokenReceived,
     setChatFiles,
     setChatImages,
     setNewMessageFiles,
@@ -77,9 +75,6 @@ export default function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
     setUserInput("")
     setChatMessages([])
     setSelectedChat(null)
-
-    setIsGenerating(false)
-    setFirstTokenReceived(false)
 
     setChatFiles([])
     setChatImages([])

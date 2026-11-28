@@ -1,4 +1,5 @@
 import { Tables } from "@/supabase/types"
+import { BackgroundGenerationBehavior } from "@/lib/generation-registry"
 import {
   ChatFile,
   ChatMessage,
@@ -80,12 +81,15 @@ interface ChatbotUIContext {
   setChatFileItems: Dispatch<SetStateAction<Tables<"file_items">[]>>
 
   // ACTIVE CHAT STORE
-  abortController: AbortController | null
-  setAbortController: Dispatch<SetStateAction<AbortController | null>>
+  // Derived for the currently viewed chat from the generation registry
   firstTokenReceived: boolean
-  setFirstTokenReceived: Dispatch<SetStateAction<boolean>>
   isGenerating: boolean
-  setIsGenerating: Dispatch<SetStateAction<boolean>>
+  // Ids of chats with an in-flight generation (for sidebar indicators)
+  activeGenerationChatIds: string[]
+  backgroundGeneration: BackgroundGenerationBehavior
+  setBackgroundGeneration: Dispatch<
+    SetStateAction<BackgroundGenerationBehavior>
+  >
 
   // CHAT INPUT COMMAND STORE
   isPromptPickerOpen: boolean
@@ -207,11 +211,10 @@ export const ChatbotUIContext = createContext<ChatbotUIContext>({
 
   // ACTIVE CHAT STORE
   isGenerating: false,
-  setIsGenerating: () => {},
   firstTokenReceived: false,
-  setFirstTokenReceived: () => {},
-  abortController: null,
-  setAbortController: () => {},
+  activeGenerationChatIds: [],
+  backgroundGeneration: "continue",
+  setBackgroundGeneration: () => {},
 
   // CHAT INPUT COMMAND STORE
   isPromptPickerOpen: false,

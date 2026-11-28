@@ -5,7 +5,7 @@ import { LLM_LIST } from "@/lib/models/llm/llm-list"
 import { cn } from "@/lib/utils"
 import { Tables } from "@/supabase/types"
 import { LLM } from "@/types"
-import { IconRobotFace } from "@tabler/icons-react"
+import { IconCircleFilled, IconRobotFace } from "@tabler/icons-react"
 import Image from "next/image"
 import { useParams, useRouter } from "next/navigation"
 import { FC, useContext, useRef } from "react"
@@ -20,6 +20,7 @@ export const ChatItem: FC<ChatItemProps> = ({ chat }) => {
   const {
     selectedWorkspace,
     selectedChat,
+    activeGenerationChatIds,
     availableLocalModels,
     assistantImages,
     availableOpenRouterModels
@@ -93,6 +94,14 @@ export const ChatItem: FC<ChatItemProps> = ({ chat }) => {
       <div className="ml-3 flex-1 truncate text-sm font-semibold">
         {chat.name}
       </div>
+
+      {activeGenerationChatIds.includes(chat.id) && (
+        <WithTooltip
+          delayDuration={200}
+          display={<div>Generating...</div>}
+          trigger={<IconCircleFilled className="animate-pulse" size={8} />}
+        />
+      )}
 
       <div
         onClick={e => {
