@@ -1,4 +1,6 @@
 import { generateLocalEmbedding } from "@/lib/generate-local-embedding"
+import { dedupeRetrievedFileItems } from "@/lib/retrieval/reconciliation"
+import type { EmbeddingsProvider } from "@/lib/retrieval/reconciliation"
 import { checkApiKey, getServerProfile } from "@/lib/server/server-chat-helpers"
 import { Database } from "@/supabase/types"
 import { createClient } from "@supabase/supabase-js"
@@ -9,7 +11,7 @@ export async function POST(request: Request) {
   const { userInput, fileIds, embeddingsProvider, sourceCount } = json as {
     userInput: string
     fileIds: string[]
-    embeddingsProvider: "openai" | "local"
+    embeddingsProvider: EmbeddingsProvider
     sourceCount: number
   }
 
@@ -85,8 +87,9 @@ export async function POST(request: Request) {
       chunks = localFileItems
     }
 
-    const mostSimilarChunks = chunks?.sort(
-      (a, b) => b.similarity - a.similarity
+    const mostSimilarChunks = dedupeRetrievedFileItems(
+      chunks?.sort((a, b) => b.similarity - a.similarity) || [],
+      embeddingsProvider
     )
 
     return new Response(JSON.stringify({ results: mostSimilarChunks }), {

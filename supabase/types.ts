@@ -564,6 +564,7 @@ export type Database = {
       }
       file_items: {
         Row: {
+          chunk_index: number
           content: string
           created_at: string
           file_id: string
@@ -576,6 +577,7 @@ export type Database = {
           user_id: string
         }
         Insert: {
+          chunk_index: number
           content: string
           created_at?: string
           file_id: string
@@ -588,6 +590,7 @@ export type Database = {
           user_id: string
         }
         Update: {
+          chunk_index?: number
           content?: string
           created_at?: string
           file_id?: string
@@ -1513,6 +1516,7 @@ export type Database = {
         Returns: {
           id: string
           file_id: string
+          chunk_index: number
           content: string
           tokens: number
           similarity: number
@@ -1527,6 +1531,7 @@ export type Database = {
         Returns: {
           id: string
           file_id: string
+          chunk_index: number
           content: string
           tokens: number
           similarity: number

@@ -1,5 +1,7 @@
 import { generateLocalEmbedding } from "@/lib/generate-local-embedding"
 import { processDocX } from "@/lib/retrieval/processing"
+import { reconcileFileItems } from "@/lib/retrieval/reconciliation"
+import type { EmbeddingsProvider } from "@/lib/retrieval/reconciliation"
 import { checkApiKey, getServerProfile } from "@/lib/server/server-chat-helpers"
 import { Database } from "@/supabase/types"
 import { FileItemChunk } from "@/types"
@@ -12,7 +14,7 @@ export async function POST(req: Request) {
   const { text, fileId, embeddingsProvider, fileExtension } = json as {
     text: string
     fileId: string
-    embeddingsProvider: "openai" | "local"
+    embeddingsProvider: EmbeddingsProvider
     fileExtension: string
   }
 
@@ -44,9 +46,7 @@ export async function POST(req: Request) {
         })
     }
 
-    let embeddings: any = []
-
-    let openai
+    let openai: OpenAI
     if (profile.use_azure_openai) {
       openai = new OpenAI({
         apiKey: profile.azure_openai_api_key || "",
@@ -61,46 +61,84 @@ export async function POST(req: Request) {
       })
     }
 
-    if (embeddingsProvider === "openai") {
-      const response = await openai.embeddings.create({
-        model: "text-embedding-3-small",
-        input: chunks.map(chunk => chunk.content)
-      })
+    const { data: existingFileItems, error: existingFileItemsError } =
+      await supabaseAdmin
+        .from("file_items")
+        .select("*")
+        .eq("file_id", fileId)
+        .order("chunk_index", { ascending: true })
+        .order("created_at", { ascending: true })
+        .order("id", { ascending: true })
 
-      embeddings = response.data.map((item: any) => {
-        return item.embedding
-      })
-    } else if (embeddingsProvider === "local") {
-      const embeddingPromises = chunks.map(async chunk => {
-        try {
-          return await generateLocalEmbedding(chunk.content)
-        } catch (error) {
-          console.error(`Error generating embedding for chunk: ${chunk}`, error)
-          return null
-        }
-      })
-
-      embeddings = await Promise.all(embeddingPromises)
+    if (existingFileItemsError) {
+      throw existingFileItemsError
     }
 
-    const file_items = chunks.map((chunk, index) => ({
-      file_id: fileId,
-      user_id: profile.user_id,
-      content: chunk.content,
-      tokens: chunk.tokens,
-      openai_embedding:
-        embeddingsProvider === "openai"
-          ? ((embeddings[index] || null) as any)
-          : null,
-      local_embedding:
-        embeddingsProvider === "local"
-          ? ((embeddings[index] || null) as any)
-          : null
-    }))
+    const generateEmbeddings = async (contents: string[]) => {
+      if (contents.length === 0) {
+        return []
+      }
 
-    await supabaseAdmin.from("file_items").upsert(file_items)
+      if (embeddingsProvider === "openai") {
+        const response = await openai.embeddings.create({
+          model: "text-embedding-3-small",
+          input: contents
+        })
 
-    const totalTokens = file_items.reduce((acc, item) => acc + item.tokens, 0)
+        return response.data.map((item: any) => item.embedding)
+      }
+
+      return Promise.all(
+        contents.map(async content => {
+          try {
+            return await generateLocalEmbedding(content)
+          } catch (error) {
+            console.error(
+              `Error generating embedding for chunk: ${content}`,
+              error
+            )
+            return null
+          }
+        })
+      )
+    }
+
+    const reconciled = await reconcileFileItems({
+      fileId,
+      userId: profile.user_id,
+      chunks,
+      existingFileItems: existingFileItems || [],
+      embeddingsProvider,
+      generateEmbeddings
+    })
+
+    if (reconciled.deletedIds.length > 0) {
+      const { error: deleteError } = await supabaseAdmin
+        .from("file_items")
+        .delete()
+        .in("id", reconciled.deletedIds)
+
+      if (deleteError) {
+        throw deleteError
+      }
+    }
+
+    if (reconciled.rows.length > 0) {
+      const { error: upsertError } = await supabaseAdmin
+        .from("file_items")
+        .upsert(reconciled.rows as any, {
+          onConflict: "file_id,chunk_index"
+        })
+
+      if (upsertError) {
+        throw upsertError
+      }
+    }
+
+    const totalTokens = reconciled.rows.reduce(
+      (acc, item) => acc + item.tokens,
+      0
+    )
 
     await supabaseAdmin
       .from("files")
