@@ -68,6 +68,165 @@ describe("extractOpenapiData for url", () => {
     expect(functions[0].function.name).toBe("GetCurrentWeather")
     expect(functions[1].function.name).toBe("GetWeatherSummary")
   })
+
+  it("should keep path and query parameters separate and merge composed request bodies", async () => {
+    const schema = JSON.stringify({
+      openapi: "3.1.0",
+      info: {
+        title: "Stock history",
+        description: "Read and update stock history.",
+        version: "v1.0.0"
+      },
+      servers: [
+        {
+          url: "https://stocks.example.com"
+        }
+      ],
+      paths: {
+        "/v1/stocks/{ticker}/{interval}/{window}": {
+          get: {
+            description: "Get stock history for a ticker",
+            operationId: "getStockHistory",
+            parameters: [
+              {
+                name: "ticker",
+                in: "path",
+                required: true,
+                schema: {
+                  type: "string"
+                }
+              },
+              {
+                name: "interval",
+                in: "path",
+                required: true,
+                schema: {
+                  type: "string"
+                }
+              },
+              {
+                name: "window",
+                in: "path",
+                required: true,
+                schema: {
+                  type: "string"
+                }
+              },
+              {
+                name: "limit",
+                in: "query",
+                required: false,
+                schema: {
+                  type: "integer"
+                }
+              },
+              {
+                name: "tags",
+                in: "query",
+                required: false,
+                style: "form",
+                explode: false,
+                schema: {
+                  type: "array",
+                  items: {
+                    type: "string"
+                  }
+                }
+              }
+            ]
+          },
+          post: {
+            description: "Update stock history for a ticker",
+            operationId: "updateStockHistory",
+            requestBody: {
+              required: true,
+              content: {
+                "application/json": {
+                  schema: {
+                    allOf: [
+                      {
+                        type: "object",
+                        required: ["symbol"],
+                        properties: {
+                          symbol: {
+                            type: "string"
+                          }
+                        }
+                      },
+                      {
+                        type: "object",
+                        required: ["samples"],
+                        properties: {
+                          samples: {
+                            type: "array",
+                            items: {
+                              type: "number"
+                            }
+                          }
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    })
+
+    const { info, routes, functions } = await openapiToFunctions(
+      JSON.parse(schema)
+    )
+
+    expect(info.title).toBe("Stock history")
+    expect(routes).toHaveLength(2)
+    expect(routes[0].path).toBe("/v1/stocks/{ticker}/{interval}/{window}")
+    expect(routes[0].method).toBe("get")
+    expect(routes[0].operationId).toBe("getStockHistory")
+    expect(routes[1].method).toBe("post")
+    expect(routes[1].operationId).toBe("updateStockHistory")
+    expect(routes[0].parameters?.map(parameter => parameter.in)).toEqual([
+      "path",
+      "path",
+      "path",
+      "query",
+      "query"
+    ])
+
+    const getFunction = functions.find(
+      (fn: any) => fn.function.name === "getStockHistory"
+    )
+    const getProperties = getFunction.function.parameters.properties
+
+    expect(getProperties.path.required).toEqual([
+      "ticker",
+      "interval",
+      "window"
+    ])
+    expect(getProperties.query.properties).toHaveProperty("tags")
+    expect(getProperties.ticker).toHaveProperty("in", "path")
+    expect(getProperties.ticker).toHaveProperty("required", true)
+    expect(getProperties.limit).toHaveProperty("in", "query")
+    expect(getProperties.tags).toHaveProperty("type", "array")
+    expect(getProperties.tags).toHaveProperty("explode", false)
+    expect(getFunction.function.parameters.required).toEqual(
+      expect.arrayContaining(["ticker", "interval", "window"])
+    )
+
+    const postFunction = functions.find(
+      (fn: any) => fn.function.name === "updateStockHistory"
+    )
+    const requestBody = postFunction.function.parameters.properties.requestBody
+
+    expect(requestBody).not.toHaveProperty("allOf")
+    expect(requestBody.properties).toHaveProperty("symbol")
+    expect(requestBody.properties).toHaveProperty("samples")
+    expect(requestBody.required).toEqual(
+      expect.arrayContaining(["symbol", "samples"])
+    )
+    expect(postFunction.function.parameters.required).toContain("requestBody")
+  })
 })
 
 const validSchemaBody = JSON.stringify({
